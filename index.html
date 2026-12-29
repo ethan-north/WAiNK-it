@@ -2,46 +2,65 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>WAiNK it: free VIN scanner</title>
-  <meta name="description" content="Scan or type a VIN and get the car's specs and open safety recalls. Free, no sign-up.">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>WAiNK it: free car scanner</title>
+  <meta name="description" content="Point your phone at a car's VIN plate, or type the VIN, to see the car's specs and open recalls. Free, no sign-up.">
+  <meta name="theme-color" content="#0c0e12">
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <main>
-    <header class="top">
-      <img src="assets/icon.svg" width="48" height="48" alt="">
-      <div>
-        <h1>WAiNK it</h1>
-        <p class="tagline">Free VIN scanner. Get the car's specs and open recalls.</p>
-      </div>
+  <div class="phone">
+    <header class="bar">
+      <img src="assets/icon.svg" width="30" height="30" alt="">
+      <h1>WAiNK it</h1>
+      <button id="mute" class="pill" type="button">Sound on</button>
     </header>
 
-    <section class="card" aria-labelledby="step1">
-      <h2 id="step1">Find the VIN</h2>
-      <p class="hint">The VIN is 17 characters, usually on the dashboard by the windshield or on the driver's door frame.</p>
-
-      <label class="btn primary" for="photo">Scan VIN from photo</label>
-      <input id="photo" type="file" accept="image/*" capture="environment" hidden>
-
-      <form id="vin-form" class="vin-form">
-        <label for="vin">Or type the VIN</label>
-        <div class="row">
-          <input id="vin" name="vin" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" placeholder="1HGCM82633A004352">
-          <button class="btn" type="submit">Look up</button>
-        </div>
-      </form>
-
-      <p id="status" class="status" role="status" aria-live="polite"></p>
+    <section id="viewfinder" class="viewfinder" aria-label="Camera">
+      <video id="cam" playsinline muted autoplay></video>
+      <div class="brackets" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+      <p id="cam-msg" class="cam-msg">Starting camera…</p>
     </section>
 
-    <section id="result" class="card" hidden aria-live="polite"></section>
+    <button id="scan" class="scan" type="button" disabled>Hold to scan</button>
+
+    <form id="vin-form" class="vin-form">
+      <label for="vin">Or type the VIN</label>
+      <div class="row">
+        <input id="vin" name="vin" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" placeholder="1HGCM82633A004352">
+        <button class="btn" type="submit">Look up</button>
+      </div>
+    </form>
+    <button id="photo-btn" class="btn ghost" type="button">Scan a photo instead</button>
+    <input id="photo" type="file" accept="image/*" hidden>
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+
+    <section id="card" class="card" hidden aria-labelledby="card-title">
+      <div class="card-head">
+        <button id="prev" class="step" type="button" aria-label="Previous page">‹</button>
+        <div class="card-title">
+          <h2 id="card-title"></h2>
+          <p id="page-label" class="muted"></p>
+        </div>
+        <button id="next" class="step" type="button" aria-label="Next page">›</button>
+        <button id="close" class="step" type="button" aria-label="Close">×</button>
+      </div>
+      <div id="page"></div>
+    </section>
+
+    <section class="collection" aria-labelledby="coll-title">
+      <div class="coll-head">
+        <h2 id="coll-title">Collection <span id="count" class="count">0</span></h2>
+        <button id="clear" class="link" type="button" hidden>Clear</button>
+      </div>
+      <ul id="list" class="list"></ul>
+    </section>
 
     <footer class="foot">
-      <p>Vehicle data and recalls come from the US NHTSA public APIs. Photos are read on your device and are not uploaded. This is not a full history report, so check the car in person.</p>
+      <p>Only the VIN is sent to NHTSA's public API for specs and recalls. Camera frames are read on your device and never uploaded. Recalls are matched by make, model and year. A VIN can't tell you about alarms, trackers or the car's condition, so check the car in person.</p>
     </footer>
-  </main>
+  </div>
 
   <script type="module" src="app.js"></script>
 </body>
