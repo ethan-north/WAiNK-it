@@ -337,12 +337,16 @@ $("vin-form").addEventListener("submit", (e) => {
 
 // ---------- Pick the car by hand (no VIN) ----------
 
-const MAKES_URLS = [
-  "https://vpic.nhtsa.dot.gov/api/vehicles/GetMakesForVehicleType/car?format=json",
-  "https://vpic.nhtsa.dot.gov/api/vehicles/GetMakesForVehicleType/truck?format=json",
+// NHTSA vehicle type for each body-style choice the user can pick.
+const BODY_TYPES = [
+  { type: "car", label: "Car" },
+  { type: "mpv", label: "SUV or van" },
+  { type: "truck", label: "Pickup" },
 ];
-const MODELS_URL = (makeId, year) =>
-  `https://vpic.nhtsa.dot.gov/api/vehicles/GetModelsForMakeIdYear/makeId/${makeId}/modelyear/${year}/vehicletype/car?format=json`;
+const MAKES_URL = (type) =>
+  `https://vpic.nhtsa.dot.gov/api/vehicles/GetMakesForVehicleType/${type}?format=json`;
+const MODELS_URL = (type, makeId, year) =>
+  `https://vpic.nhtsa.dot.gov/api/vehicles/GetModelsForMakeIdYear/makeId/${makeId}/modelyear/${year}/vehicletype/${type}?format=json`;
 const YEAR_MIN = 1991;
 const YEAR_MAX = 2026;
 // Real brands only. NHTSA also lists custom builders and fleet firms.
@@ -365,27 +369,24 @@ const idTitle = $("id-title");
 const idYear = $("id-year");
 const idGo = $("id-go");
 const idBack = $("id-back");
-let idMakes = null;
-let idState = { make: null, year: null };
+const idMakesByType = {};
+let idState = { type: null, make: null, year: null };
 
 for (let y = YEAR_MAX; y >= YEAR_MIN; y--) idYear.append(el("option", { value: String(y) }, String(y)));
 
-async function loadMakes() {
-  if (idMakes) return idMakes;
-  const pages = await Promise.all(MAKES_URLS.map((u) => fetch(u).then((r) => {
-    if (!r.ok) throw new Error(`NHTSA answered ${r.status}`);
-    return r.json();
-  })));
+async function loadMakes(type) {
+  if (idMakesByType[type]) return idMakesByType[type];
+  const res = await fetch(MAKES_URL(type));
+  if (!res.ok) throw new Error(`NHTSA answered ${res.status}`);
+  const { Results } = await res.json();
   const byName = new Map();
-  for (const { Results } of pages) {
-    for (const r of Results) {
-      const name = (r.MakeName || "").trim();
-      if (REAL_MAKES.has(name.toUpperCase()) && !byName.has(name)) byName.set(name, r.MakeId);
-    }
+  for (const r of Results) {
+    const name = (r.MakeName || "").trim();
+    if (REAL_MAKES.has(name.toUpperCase()) && !byName.has(name)) byName.set(name, r.MakeId);
   }
-  idMakes = [...byName].map(([name, id]) => ({ name, id }))
+  idMakesByType[type] = [...byName].map(([name, id]) => ({ name, id }))
     .sort((a, b) => a.name.localeCompare(b.name));
-  return idMakes;
+  return idMakesByType[type];
 }
 
 function idRow(label, onPick) {
@@ -401,26 +402,34 @@ function idRow(label, onPick) {
 function setIdStep(title, { rows = [], step, yearOn = false }) {
   idTitle.textContent = title;
   idList.replaceChildren(...rows);
-  idBack.hidden = step === "make";
+  idBack.hidden = step === "type";
   idYear.parentElement.hidden = !yearOn;
   idGo.hidden = !yearOn;
   idGo.disabled = !yearOn || !idYear.value;
   idStep = step;
 }
-let idStep = "make";
+let idStep = "type";
 
-async function openIdentify() {
-  idState = { make: null, year: null };
+function openIdentify() {
   idYear.value = "";
   if (!idDialog.open) idDialog.showModal();
-  showMakes();
+  showTypes();
 }
 
-async function showMakes() {
-  idState = { make: null, year: null };
+function showTypes() {
+  idState = { type: null, make: null, year: null };
+  setIdStep("What kind of car?", {
+    step: "type",
+    rows: BODY_TYPES.map((b) => idRow(b.label, () => showMakes(b.type))),
+  });
+}
+
+async function showMakes(type) {
+  idState = { type, make: null, year: null };
+  idYear.value = "";
   setIdStep("Which make?", { step: "make", rows: [el("li", {}, "Loading…")] });
   try {
-    const makes = await loadMakes();
+    const makes = await loadMakes(type);
     setIdStep("Which make?", {
       step: "make",
       rows: makes.map((m) => idRow(titleCase(m.name), () => showYears(m))),
@@ -434,19 +443,19 @@ async function showMakes() {
 }
 
 function showYears(make) {
-  idState = { make, year: null };
+  idState = { ...idState, make, year: null };
   idYear.value = "";
   setIdStep(`${titleCase(make.name)}: which year?`, { step: "year", yearOn: true });
 }
 
 async function showModels(make, year) {
-  idState = { make, year };
+  idState = { ...idState, make, year };
   setIdStep(`${titleCase(make.name)} ${year}: which model?`, {
     step: "model",
     rows: [el("li", {}, "Loading…")],
   });
   try {
-    const res = await fetch(MODELS_URL(make.id, year));
+    const res = await fetch(MODELS_URL(idState.type, make.id, year));
     if (!res.ok) throw new Error(`NHTSA answered ${res.status}`);
     const { Results } = await res.json();
     const names = [...new Set(Results.map((r) => r.Model_Name))].sort();
@@ -478,7 +487,8 @@ idGo.addEventListener("click", () => {
 });
 idBack.addEventListener("click", () => {
   if (idStep === "model") showYears(idState.make);
-  else showMakes();
+  else if (idStep === "year") showMakes(idState.type);
+  else showTypes();
 });
 $("id-close").addEventListener("click", () => idDialog.close());
 
