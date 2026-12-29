@@ -101,9 +101,17 @@ export async function classifyCar(source) {
   const input = new window.ort.Tensor("float32", toTensor(source), [1, 3, SIZE, SIZE]);
   const result = await session.run({ pixel_values: input });
   const probs = softmax(Array.from(result.logits.data));
-  const ranked = probs
-    .map((p, i) => ({ ...parseLabel(labels[i]), p }))
-    .sort((a, b) => b.p - a.p);
-  const top = ranked.slice(0, SHORTLIST);
+  // The labels carry model years that stop at 2012, so the year is dropped here
+  // and picked from NHTSA's live list instead. Probabilities are summed per
+  // make and model.
+  const byModel = new Map();
+  probs.forEach((p, i) => {
+    const { make, model } = parseLabel(labels[i]);
+    const key = `${make}|${model}`.toLowerCase();
+    const entry = byModel.get(key);
+    if (entry) entry.p += p;
+    else byModel.set(key, { make, model, p });
+  });
+  const top = [...byModel.values()].sort((a, b) => b.p - a.p).slice(0, SHORTLIST);
   return { top, confident: top[0].p >= CONFIDENT };
 }

@@ -6,8 +6,11 @@ const DECODE_URL = (vin) =>
   `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesExtended/${vin}?format=json`;
 const RECALLS_URL = (make, model, year) =>
   `https://api.nhtsa.gov/recalls/recallsByVehicle?make=${encodeURIComponent(make)}&model=${encodeURIComponent(model)}&modelYear=${encodeURIComponent(year)}`;
-const MODELS_URL = (make) =>
-  `https://vpic.nhtsa.dot.gov/api/vehicles/GetModelsForMake/${encodeURIComponent(make)}?format=json`;
+const MODELS_YEAR_URL = (make, year) =>
+  `https://vpic.nhtsa.dot.gov/api/vehicles/GetModelsForMakeYear/make/${encodeURIComponent(make)}/modelyear/${year}?format=json`;
+const YEARS_FROM = 1991;          // oldest year the classifier's labels cover
+const YEARS_KEY = "waink.years";
+const YEARS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const TESSERACT_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
 const COLLECTION_KEY = "waink.collection";
 const MAX_COLLECTION = 200;
@@ -283,41 +286,105 @@ function hideIdentify() {
 
 const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-// Map the classifier's model name onto NHTSA's spelling so recall lookups match.
-async function matchModel(make, model) {
-  const res = await fetch(MODELS_URL(make));
-  if (!res.ok) throw new Error(`model lookup returned ${res.status}`);
-  const data = await res.json();
-  const names = (data.Results || []).map((r) => r.Model_Name).filter(Boolean);
-  const target = norm(model);
-  const exact = names.find((n) => norm(n) === target);
-  if (exact) return exact;
-  const longer = names.filter((n) => norm(n).includes(target))
-    .sort((a, b) => norm(a).length - norm(b).length);
-  return longer[0] ?? model;
+// Build every model and year NHTSA lists for a make, from YEARS_FROM to next year.
+async function fetchMakeYears(make) {
+  const last = new Date().getFullYear() + 1;
+  const years = Array.from({ length: last - YEARS_FROM + 1 }, (_, i) => YEARS_FROM + i);
+  const rows = await Promise.all(years.map(async (y) => {
+    const res = await fetch(MODELS_YEAR_URL(make, y));
+    if (!res.ok) throw new Error(`model lookup returned ${res.status}`);
+    return { y, results: (await res.json()).Results || [] };
+  }));
+  const models = {};
+  for (const { y, results } of rows) {
+    for (const r of results) {
+      if (!r.Model_Name) continue;
+      const key = norm(r.Model_Name);
+      (models[key] ??= { name: r.Model_Name, years: [] }).years.push(y);
+    }
+  }
+  return models;
 }
 
+function loadYearStore() {
+  try {
+    return JSON.parse(localStorage.getItem(YEARS_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+// Years NHTSA lists for this make and model, newest first. Cached per make for a week,
+// so new model years show up without a code change. A stale cache is used if NHTSA is down.
+async function vehicleYears(make, model) {
+  const makeKey = norm(make);
+  const store = loadYearStore();
+  let entry = store[makeKey];
+  if (!entry || Date.now() - entry.at > YEARS_TTL_MS) {
+    try {
+      entry = { at: Date.now(), models: await fetchMakeYears(make) };
+      store[makeKey] = entry;
+      try { localStorage.setItem(YEARS_KEY, JSON.stringify(store)); } catch { /* storage full */ }
+    } catch (err) {
+      if (!entry) throw err;
+    }
+  }
+  const target = norm(model);
+  const key = Object.keys(entry.models).find((k) => k === target)
+    ?? Object.keys(entry.models).filter((k) => k.includes(target) || (k.length >= 3 && target.includes(k)))
+      .sort((a, b) => Math.abs(a.length - target.length) - Math.abs(b.length - target.length))[0];
+  if (!key) return null;
+  const hit = entry.models[key];
+  return { name: hit.name, years: [...hit.years].sort((a, b) => b - a) };
+}
+
+// After the model is picked, the user chooses the year from NHTSA's list for it.
 async function openIdentified(candidate) {
-  hideIdentify();
-  setStatus("Matching the model…");
-  const model = await matchModel(candidate.make, candidate.model).catch(() => candidate.model);
+  setStatus("Loading model years…");
+  let found;
+  try {
+    found = await vehicleYears(candidate.make, candidate.model);
+  } catch (err) {
+    setStatus(`Couldn't load model years: ${err.message}. Type the VIN instead.`, true);
+    return;
+  }
   setStatus("");
-  openVehicle({
-    vin: null,
-    info: { Make: candidate.make, Model: model, ModelYear: String(candidate.year ?? ""), BodyClass: candidate.body },
-    warnings: ["Identified from its look, not from the VIN, so the model may be wrong. Check the VIN plate before you trust the recalls."],
-    recalls: null,
-    recallError: null,
-  });
+  if (!found) {
+    setStatus(`NHTSA has no ${candidate.make} ${candidate.model} listed. Type the VIN instead.`, true);
+    return;
+  }
+  showYearPicker(candidate.make, found);
+}
+
+function showYearPicker(make, found) {
+  shortlistEl.replaceChildren();
+  shortlistEl.append(el("p", { className: "hint" }, `${make} ${found.name}: which year? Check the badge or the VIN plate.`));
+  const grid = el("div", { className: "years" });
+  for (const y of found.years) {
+    const btn = el("button", { type: "button", className: "btn ghost" }, String(y));
+    btn.addEventListener("click", () => {
+      hideIdentify();
+      openVehicle({
+        vin: null,
+        info: { Make: make, Model: found.name, ModelYear: String(y) },
+        warnings: ["Identified from its look, not from the VIN, so the model or year may be wrong. Check the VIN plate before you trust the recalls."],
+        recalls: null,
+        recallError: null,
+      });
+    });
+    grid.append(btn);
+  }
+  shortlistEl.append(grid);
+  shortlistEl.hidden = false;
 }
 
 function renderShortlist(top) {
   shortlistEl.replaceChildren();
-  shortlistEl.append(el("p", { className: "hint" }, "Not sure. Tap the closest match, then check the VIN plate."));
+  shortlistEl.append(el("p", { className: "hint" }, "Not sure. Tap the closest match."));
   const ul = el("ul", { className: "list" });
   for (const c of top) {
     const btn = el("button", { type: "button", className: "item" });
-    btn.append(el("span", { className: "item-title" }, [c.year, c.make, c.model].filter(Boolean).join(" ")));
+    btn.append(el("span", { className: "item-title" }, `${c.make} ${c.model}`));
     btn.append(el("span", { className: "item-vin" }, `${Math.round(c.p * 100)}% match`));
     btn.addEventListener("click", () => openIdentified(c));
     const li = el("li");
