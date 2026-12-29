@@ -7,6 +7,10 @@
   <meta name="description" content="Point your phone at a car's VIN plate, or type the VIN, to see the car's specs and open recalls. Free, no sign-up.">
   <meta name="theme-color" content="#0c0e12">
   <link rel="icon" href="assets/icon.png" type="image/png">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="WAiNK it">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -67,5 +71,8 @@
   </div>
 
   <script type="module" src="app.js"></script>
+  <script>
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+  </script>
 </body>
 </html>
