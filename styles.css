@@ -133,6 +133,7 @@ main {
 
 .scan-btn {
   margin-top: 12px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
   width: 100%;
   min-height: 56px;
   border: 0;
@@ -146,7 +147,7 @@ main {
   user-select: none;
   touch-action: none;
 }
-.scan-btn:disabled { background: var(--soft); color: var(--muted); cursor: default; }
+.scan-btn:disabled { background: var(--soft); color: var(--muted); cursor: default; box-shadow: none; }
 .scan-btn.holding { background: #0f4fd1; }
 
 .text-btn {
@@ -321,6 +322,7 @@ dialog[open] { animation: rise 0.22s ease-out; }
 .btn {
   width: 100%;
   min-height: 52px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
   border-radius: 14px;
   border: 0;
   font-family: inherit;
@@ -342,6 +344,17 @@ dialog[open] { animation: rise 0.22s ease-out; }
   text-transform: uppercase;
   color: var(--ink);
   background: var(--bg);
+}
+.field select {
+  width: 100%;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-family: inherit;
+  font-size: 17px;
+  font-weight: 500;
+  background: var(--bg);
+  color: var(--ink);
 }
 .field input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
 

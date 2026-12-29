@@ -1,5 +1,6 @@
 import { normalizeVin, isValidVinFormat, checkDigitMatches, extractVin, extractVinCandidates } from "./vin.js";
 import { sound } from "./sound.js";
+import { classifyCar } from "./classify.js";
 
 const DECODE_URL = (vin) =>
   `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesExtended/${vin}?format=json`;
@@ -121,7 +122,7 @@ function buildVehicle(vin, info) {
   if (info.ErrorCode && info.ErrorCode !== "0") {
     warnings.push(`The decoder flagged a problem: ${info.ErrorText || "check the VIN"}.`);
   }
-  if (!checkDigitMatches(vin)) {
+  if (isValidVinFormat(vin) && !checkDigitMatches(vin)) {
     warnings.push("The check digit doesn't match. Re-check the VIN, or this may be a non-North-American car.");
   }
   return { vin, info, warnings, recalls: null, recallError: null, recallLoading: false };
@@ -240,7 +241,7 @@ function renderSheetBody() {
 function renderSpecs({ vin, info, warnings }) {
   for (const w of warnings) sheetBody.append(el("p", { className: "warn" }, w));
   const specs = [
-    ["VIN", vin],
+    ...(isValidVinFormat(vin) ? [["VIN", vin]] : []),
     ["Manufacturer", info.Manufacturer],
     ["Body", info.BodyClass],
     ["Doors", info.Doors],
@@ -333,6 +334,81 @@ $("vin-form").addEventListener("submit", (e) => {
   e.preventDefault();
   vinDialog.close();
   lookup(vinInput.value);
+});
+
+// ---------- Identify by look ----------
+
+// Below this top probability the frame isn't treated as a car. Tune on real photos.
+const MIN_LOOK_CONFIDENCE = 0.15;
+const idDialog = $("id-dialog");
+const idList = $("id-list");
+const idTitle = $("id-title");
+const idYearWrap = $("id-year-wrap");
+const idYear = $("id-year");
+const idGo = $("id-go");
+let idPick = null;
+
+for (let y = 2026; y >= 1991; y--) idYear.append(el("option", { value: String(y) }, String(y)));
+
+// Called when the hold ends without a readable VIN: name the car from the camera frame.
+async function identifyByLook() {
+  if (!cam.videoWidth) {
+    setStatus("No VIN found. Hold steady, get closer, and try better light.", true);
+    sound.error();
+    return;
+  }
+  setStatus("No VIN found. Identifying the car by its look…");
+  try {
+    const { top } = await classifyCar(frameCanvas);
+    if (top[0].p < MIN_LOOK_CONFIDENCE) {
+      setStatus("Couldn't tell what car this is. Get closer, or hold to scan the VIN.", true);
+      sound.error();
+      return;
+    }
+    setStatus("");
+    showCandidates(top);
+  } catch (err) {
+    setStatus(`Couldn't identify the car: ${err.message}. You can still type the VIN.`, true);
+    sound.error();
+  }
+}
+
+function showCandidates(top) {
+  idPick = null;
+  idTitle.textContent = "Which car is this?";
+  idList.replaceChildren();
+  idYearWrap.hidden = true;
+  idYear.value = "";
+  idGo.disabled = true;
+  for (const c of top) {
+    const btn = el("button", { type: "button", className: "item" });
+    const text = el("span", { className: "item-text" });
+    text.append(el("span", { className: "item-title" }, `${titleCase(c.make)} ${c.model}`));
+    btn.append(text);
+    btn.addEventListener("click", () => pickCandidate(c));
+    const li = el("li");
+    li.append(btn);
+    idList.append(li);
+  }
+  if (!idDialog.open) idDialog.showModal();
+}
+
+function pickCandidate(c) {
+  idPick = c;
+  idTitle.textContent = `${titleCase(c.make)} ${c.model}: which year?`;
+  idYear.value = "";
+  idYearWrap.hidden = false;
+  idGo.disabled = true;
+}
+
+idYear.addEventListener("change", () => { idGo.disabled = !idYear.value; });
+$("id-close").addEventListener("click", () => idDialog.close());
+idGo.addEventListener("click", () => {
+  if (!idPick || !idYear.value) return;
+  const info = { Make: idPick.make.toUpperCase(), Model: idPick.model, ModelYear: idYear.value };
+  const key = `look:${info.Make}|${info.Model}|${info.ModelYear}`;
+  idDialog.close();
+  openVehicle(buildVehicle(key, info));
 });
 
 // ---------- OCR ----------
@@ -450,8 +526,7 @@ function startHold(e) {
         navigator.vibrate?.([40, 60, 40]);
         lookup(vin);
       } else {
-        sound.error();
-        setStatus("No VIN found. Hold steady, get closer, and try better light.", true);
+        identifyByLook();
       }
     })
     .catch((err) => {
