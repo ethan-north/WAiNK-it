@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>WAiNK it: free car scanner</title>
-  <meta name="description" content="Point your phone at a car's VIN plate, or type the VIN, to see the car's specs and open recalls. Free, no sign-up.">
-  <meta name="theme-color" content="#0c0e12">
+  <title>WAiNK it</title>
+  <meta name="description" content="Scan a car to see what it is, what it's worth and its recalls. Free.">
+  <meta name="theme-color" content="#ffffff">
   <link rel="icon" href="assets/icon.png" type="image/png">
   <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
@@ -14,61 +14,85 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div class="phone">
-    <header class="bar">
-      <img src="assets/icon.png" width="30" height="30" alt="">
-      <h1>WAiNK it</h1>
-      <button id="mute" class="pill" type="button">Sound on</button>
-    </header>
-
-    <section id="viewfinder" class="viewfinder" aria-label="Camera">
-      <video id="cam" playsinline muted autoplay></video>
-      <div class="brackets" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
-      <p id="cam-msg" class="cam-msg">Starting camera…</p>
-    </section>
-
-    <button id="scan" class="scan" type="button" disabled>Hold to scan</button>
-
-    <form id="vin-form" class="vin-form">
-      <label for="vin">Or type the VIN</label>
-      <div class="row">
-        <input id="vin" name="vin" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" placeholder="1HGCM82633A004352">
-        <button class="btn" type="submit">Look up</button>
-      </div>
-    </form>
-    <button id="photo-btn" class="btn ghost" type="button">Scan a photo instead</button>
-    <input id="photo" type="file" accept="image/*" hidden>
-    <p id="status" class="status" role="status" aria-live="polite"></p>
-    <section id="identify" class="identify" hidden aria-label="Identify by look">
-      <button id="identify-btn" class="btn" type="button">Identify the car by its look</button>
-      <div id="shortlist" class="shortlist" hidden></div>
-    </section>
-
-    <section id="card" class="card" hidden aria-labelledby="card-title">
-      <div class="card-head">
-        <button id="prev" class="step" type="button" aria-label="Previous page">‹</button>
-        <div class="card-title">
-          <h2 id="card-title"></h2>
-          <p id="page-label" class="muted"></p>
+  <div class="app">
+    <main>
+      <section id="view-scan" class="view active" aria-label="Scan">
+        <div class="viewfinder">
+          <video id="cam" playsinline muted autoplay></video>
+          <div class="reticle" aria-hidden="true"></div>
+          <p id="cam-msg" class="cam-msg">Starting camera…</p>
+          <button id="mute" class="icon-btn" type="button" aria-label="Sound">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/>
+              <path class="waves" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              <path class="slash" d="M3 3l18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </button>
         </div>
-        <button id="next" class="step" type="button" aria-label="Next page">›</button>
-        <button id="close" class="step" type="button" aria-label="Close">×</button>
-      </div>
-      <div id="page"></div>
-    </section>
+        <p id="status" class="status" role="status" aria-live="polite"></p>
+        <button id="scan" class="scan-btn" type="button" disabled>Hold to scan</button>
+        <button id="type-vin" class="text-btn" type="button">Type a VIN</button>
+      </section>
 
-    <section class="collection" aria-labelledby="coll-title">
-      <div class="coll-head">
-        <h2 id="coll-title">Collection <span id="count" class="count">0</span></h2>
-        <button id="clear" class="link" type="button" hidden>Clear</button>
-      </div>
-      <ul id="list" class="list"></ul>
-    </section>
+      <section id="view-collection" class="view" aria-label="Collection">
+        <header class="coll-head">
+          <h1>Collection</h1>
+          <p id="total" class="total">$0</p>
+          <p id="count" class="muted"></p>
+        </header>
+        <ul id="list" class="list"></ul>
+        <p id="empty" class="empty">Scan a car, then tap Add to collection.</p>
+      </section>
+    </main>
 
-    <footer class="foot">
-      <p>Only the VIN is sent to NHTSA's public API for specs and recalls. Camera frames are read on your device and never uploaded. Recalls are matched by make, model and year. A VIN can't tell you about alarms, trackers or the car's condition, so check the car in person.</p>
-    </footer>
+    <nav class="tabs" aria-label="Main">
+      <button class="tab" type="button" data-view="scan" aria-current="page">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
+        Scan
+      </button>
+      <button class="tab" type="button" data-view="collection">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+        Collection
+      </button>
+    </nav>
   </div>
+
+  <dialog id="sheet" class="sheet" aria-labelledby="sheet-name">
+    <div class="sheet-inner">
+      <div class="sheet-head">
+        <div>
+          <p id="sheet-year" class="muted"></p>
+          <h2 id="sheet-name"></h2>
+        </div>
+        <button id="sheet-close" class="close-btn" type="button" aria-label="Close">×</button>
+      </div>
+      <div class="price">
+        <p class="muted">Estimated value</p>
+        <p id="sheet-price" class="price-value"></p>
+        <p class="muted small">A rough estimate, not a quote.</p>
+      </div>
+      <div class="seg" role="tablist">
+        <button type="button" role="tab" data-tab="details" aria-selected="true">Details</button>
+        <button type="button" role="tab" data-tab="recalls" aria-selected="false">Recalls</button>
+      </div>
+      <div id="sheet-body" class="sheet-body"></div>
+      <button id="sheet-action" class="btn primary" type="button">Add to collection</button>
+    </div>
+  </dialog>
+
+  <dialog id="vin-dialog" class="sheet" aria-labelledby="vin-title">
+    <form id="vin-form" class="sheet-inner">
+      <div class="sheet-head">
+        <h2 id="vin-title">Type a VIN</h2>
+        <button id="vin-close" class="close-btn" type="button" aria-label="Close">×</button>
+      </div>
+      <label class="field">
+        <span class="muted">17-character VIN</span>
+        <input id="vin" name="vin" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" placeholder="1HGCM82633A004352">
+      </label>
+      <button class="btn primary" type="submit">Find car</button>
+    </form>
+  </dialog>
 
   <script type="module" src="app.js"></script>
   <script>

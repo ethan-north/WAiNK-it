@@ -1,22 +1,28 @@
 import { normalizeVin, isValidVinFormat, checkDigitMatches, extractVin, extractVinCandidates } from "./vin.js";
 import { sound } from "./sound.js";
-import { classifyCar } from "./classify.js";
 
 const DECODE_URL = (vin) =>
   `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesExtended/${vin}?format=json`;
 const RECALLS_URL = (make, model, year) =>
   `https://api.nhtsa.gov/recalls/recallsByVehicle?make=${encodeURIComponent(make)}&model=${encodeURIComponent(model)}&modelYear=${encodeURIComponent(year)}`;
-const MODELS_YEAR_URL = (make, year) =>
-  `https://vpic.nhtsa.dot.gov/api/vehicles/GetModelsForMakeYear/make/${encodeURIComponent(make)}/modelyear/${year}?format=json`;
-const YEARS_FROM = 1991;          // oldest year the classifier's labels cover
-const YEARS_TO = 2026;            // newest model year to offer
-const YEARS_KEY = "waink.years";
-const YEARS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const TESSERACT_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
 const COLLECTION_KEY = "waink.collection";
 const MAX_COLLECTION = 200;
 const HOLD_TIMEOUT_MS = 12000;
-const PAGES = ["Specs", "Recalls"];
+
+// Rough price estimate. NHTSA has no prices and no free key-less price source is
+// used, so this is a guide: the make's price tier, then a depreciation curve by age.
+// Mileage and condition aren't known.
+const TIER_NEW_PRICE = { budget: 20000, mainstream: 30000, luxury: 80000, exotic: 180000 };
+const MAKE_TIER = {
+  budget: ["KIA", "HYUNDAI", "SUZUKI", "MITSUBISHI", "SCION", "GEO", "SATURN", "DAEWOO"],
+  luxury: ["ACURA", "ALFA ROMEO", "AUDI", "BMW", "CADILLAC", "GENESIS", "INFINITI", "JAGUAR",
+    "LAND ROVER", "LEXUS", "LINCOLN", "MERCEDES-BENZ", "MINI", "PORSCHE", "TESLA", "VOLVO"],
+  exotic: ["ASTON MARTIN", "BENTLEY", "BUGATTI", "FERRARI", "LAMBORGHINI", "LOTUS", "MASERATI",
+    "MCLAREN", "ROLLS-ROYCE"],
+};
+const RETAINED_PER_YEAR = 0.88; // each year keeps 88% of the last
+const RETAINED_FLOOR = 0.12;    // older cars settle at 12% of new
 
 const $ = (id) => document.getElementById(id);
 const cam = $("cam");
@@ -24,21 +30,31 @@ const camMsg = $("cam-msg");
 const scanBtn = $("scan");
 const statusEl = $("status");
 const vinInput = $("vin");
-const card = $("card");
-const page = $("page");
-const pageLabel = $("page-label");
+const viewfinder = document.querySelector(".viewfinder");
 const list = $("list");
+const emptyEl = $("empty");
+const totalEl = $("total");
 const countEl = $("count");
-const clearBtn = $("clear");
 const muteBtn = $("mute");
+const sheet = $("sheet");
+const sheetYear = $("sheet-year");
+const sheetName = $("sheet-name");
+const sheetPrice = $("sheet-price");
+const sheetBody = $("sheet-body");
+const sheetAction = $("sheet-action");
+const vinDialog = $("vin-dialog");
 const frameCanvas = document.createElement("canvas");
+const tabs = document.querySelectorAll(".tab");
+const sheetTabs = document.querySelectorAll(".seg button");
 
-let stream = null;
 let holdToken = null;      // set while the scan button is held
 let holdSweep = null;      // sound handle for the rising hold tone
 let ocrWorkerPromise = null;
-let current = null;        // vehicle shown in the card
-let pageIndex = 0;
+let current = null;        // vehicle open in the sheet
+let sheetTab = "details";
+
+const money = (n) =>
+  new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n);
 
 function setStatus(msg, isError = false) {
   statusEl.textContent = msg;
@@ -57,9 +73,24 @@ function valueOrDash(v) {
   return s && s !== "0" && s.toLowerCase() !== "not applicable" ? s : "Not listed";
 }
 
-function titleOf(info) {
-  return [info.ModelYear, info.Make, info.Model].filter(Boolean)
-    .map((s) => s.toString().toUpperCase()).join(" ") || "Vehicle";
+const KEEP_CASE = new Set(["BMW", "GMC", "MG", "CR-V", "RAV4", "MINI"]);
+const titleCase = (s) => String(s || "").toLowerCase().replace(/[a-z]+/g, (w) => {
+  const up = w.toUpperCase();
+  return KEEP_CASE.has(up) ? up : w[0].toUpperCase() + w.slice(1);
+});
+
+function carName(info) {
+  return [info.Make, info.Model].filter(Boolean).map(titleCase).join(" ") || "Car";
+}
+
+function estimatePrice(info) {
+  const year = Number(info.ModelYear);
+  if (!year) return null;
+  const make = (info.Make || "").toUpperCase();
+  const tier = Object.keys(MAKE_TIER).find((t) => MAKE_TIER[t].includes(make)) || "mainstream";
+  const age = Math.max(0, new Date().getFullYear() - year);
+  const retained = Math.max(RETAINED_FLOOR, RETAINED_PER_YEAR ** age);
+  return Math.max(500, Math.round((TIER_NEW_PRICE[tier] * retained) / 100) * 100);
 }
 
 function sleep(ms) {
@@ -93,7 +124,7 @@ function buildVehicle(vin, info) {
   if (!checkDigitMatches(vin)) {
     warnings.push("The check digit doesn't match. Re-check the VIN, or this may be a non-North-American car.");
   }
-  return { vin, info, warnings, recalls: null, recallError: null };
+  return { vin, info, warnings, recalls: null, recallError: null, recallLoading: false };
 }
 
 // ---------- Collection ----------
@@ -117,68 +148,97 @@ function saveCollection() {
   }
 }
 
-function remember(vin, info) {
-  collection = [{ vin, info, at: Date.now() }, ...collection.filter((e) => e.vin !== vin)]
-    .slice(0, MAX_COLLECTION);
-  saveCollection();
-  renderCollection();
-}
+const inCollection = (vin) => collection.some((e) => e.vin === vin);
 
 function renderCollection() {
   list.replaceChildren();
+  let total = 0;
   for (const entry of collection) {
+    const price = estimatePrice(entry.info);
+    if (price) total += price;
     const btn = el("button", { type: "button", className: "item" });
-    btn.append(el("span", { className: "item-title" }, titleOf(entry.info)));
-    btn.append(el("span", { className: "item-vin" }, entry.vin));
+    const text = el("span", { className: "item-text" });
+    text.append(el("span", { className: "item-title" }, carName(entry.info)));
+    text.append(el("span", { className: "item-sub" }, entry.info.ModelYear || ""));
+    btn.append(text, el("span", { className: "item-price" }, price == null ? "—" : money(price)));
     btn.addEventListener("click", () => openVehicle(buildVehicle(entry.vin, entry.info)));
-    list.append(el("li", {}, ""));
-    list.lastElementChild.append(btn);
+    const li = el("li");
+    li.append(btn);
+    list.append(li);
   }
-  countEl.textContent = String(collection.length);
-  clearBtn.hidden = collection.length === 0;
+  totalEl.textContent = money(total);
+  countEl.textContent = collection.length === 1 ? "1 car" : `${collection.length} cars`;
+  emptyEl.hidden = collection.length > 0;
 }
 
-clearBtn.addEventListener("click", () => {
-  if (!confirm("Clear your whole collection?")) return;
-  collection = [];
+function renderSheetAction() {
+  const saved = current && inCollection(current.vin);
+  sheetAction.textContent = saved ? "Remove from collection" : "Add to collection";
+  sheetAction.className = saved ? "btn ghost" : "btn primary";
+}
+
+sheetAction.addEventListener("click", () => {
+  if (!current) return;
+  if (inCollection(current.vin)) {
+    collection = collection.filter((e) => e.vin !== current.vin);
+  } else {
+    collection = [{ vin: current.vin, info: current.info, at: Date.now() }, ...collection]
+      .slice(0, MAX_COLLECTION);
+    sound.success();
+  }
   saveCollection();
   renderCollection();
+  renderSheetAction();
 });
 
-// ---------- Card ----------
+// ---------- Views and tabs ----------
+
+function showView(name) {
+  for (const v of document.querySelectorAll(".view")) {
+    v.classList.toggle("active", v.id === `view-${name}`);
+  }
+  for (const t of tabs) {
+    const on = t.dataset.view === name;
+    if (on) t.setAttribute("aria-current", "page");
+    else t.removeAttribute("aria-current");
+  }
+}
+
+for (const t of tabs) t.addEventListener("click", () => showView(t.dataset.view));
+
+// ---------- Car sheet ----------
 
 function openVehicle(vehicle) {
   current = vehicle;
-  pageIndex = 0;
-  $("card-title").textContent = titleOf(vehicle.info);
-  card.hidden = false;
-  renderPage();
-  card.scrollIntoView({ behavior: "smooth", block: "start" });
-  if (vehicle.recalls === null && !vehicle.recallLoading) {
-    vehicle.recallLoading = true;
-    const { info } = vehicle;
-    fetchRecalls(info.Make, info.Model, info.ModelYear)
-      .then((recalls) => { vehicle.recalls = recalls; })
-      .catch((err) => { vehicle.recallError = err.message; })
-      .finally(() => {
-        vehicle.recallLoading = false;
-        if (current === vehicle) renderPage();
-      });
-  }
+  setSheetTab("details");
+  sheetYear.textContent = vehicle.info.ModelYear || "";
+  sheetName.textContent = carName(vehicle.info);
+  const price = estimatePrice(vehicle.info);
+  sheetPrice.textContent = price == null ? "Unknown" : money(price);
+  renderSheetAction();
+  if (!sheet.open) sheet.showModal();
 }
 
-function renderPage() {
+sheet.addEventListener("close", () => { current = null; });
+$("sheet-close").addEventListener("click", () => sheet.close());
+
+function setSheetTab(name) {
+  sheetTab = name;
+  for (const b of sheetTabs) b.setAttribute("aria-selected", String(b.dataset.tab === name));
+  renderSheetBody();
+}
+
+for (const b of sheetTabs) b.addEventListener("click", () => setSheetTab(b.dataset.tab));
+
+function renderSheetBody() {
   if (!current) return;
-  page.replaceChildren();
-  pageLabel.textContent = `${PAGES[pageIndex]} · ${pageIndex + 1} of ${PAGES.length}`;
-  $("prev").disabled = pageIndex === 0;
-  $("next").disabled = pageIndex === PAGES.length - 1;
-  if (pageIndex === 0) renderSpecs(current);
+  sheetBody.replaceChildren();
+  if (sheetTab === "details") renderSpecs(current);
   else renderRecalls(current);
 }
 
 function renderSpecs({ vin, info, warnings }) {
-  for (const w of warnings) page.append(el("p", { className: "warn" }, w));
+  for (const w of warnings) sheetBody.append(el("p", { className: "warn" }, w));
   const specs = [
     ["VIN", vin],
     ["Manufacturer", info.Manufacturer],
@@ -193,42 +253,52 @@ function renderSpecs({ vin, info, warnings }) {
   ];
   const dl = el("dl", { className: "specs" });
   for (const [k, v] of specs) dl.append(el("dt", {}, k), el("dd", {}, valueOrDash(v)));
-  page.append(dl);
+  sheetBody.append(dl);
+}
+
+function loadRecalls(vehicle) {
+  if (vehicle.recallLoading || vehicle.recalls !== null || vehicle.recallError) return;
+  vehicle.recallLoading = true;
+  const { info } = vehicle;
+  fetchRecalls(info.Make, info.Model, info.ModelYear)
+    .then((recalls) => { vehicle.recalls = recalls; })
+    .catch((err) => { vehicle.recallError = err.message; })
+    .finally(() => {
+      vehicle.recallLoading = false;
+      if (current === vehicle && sheetTab === "recalls") renderSheetBody();
+    });
 }
 
 function renderRecalls(vehicle) {
-  if (vehicle.recallLoading || (vehicle.recalls === null && !vehicle.recallError)) {
-    page.append(el("p", { className: "hint" }, "Loading recalls…"));
+  if (vehicle.recalls === null && !vehicle.recallError) {
+    loadRecalls(vehicle);
+    sheetBody.append(el("p", { className: "muted" }, "Loading recalls…"));
     return;
   }
   if (vehicle.recallError) {
-    page.append(el("p", { className: "warn" }, `Couldn't load recalls: ${vehicle.recallError}.`));
+    sheetBody.append(el("p", { className: "warn" }, `Couldn't load recalls: ${vehicle.recallError}.`));
     return;
   }
   const recalls = vehicle.recalls;
   if (recalls.length === 0) {
-    page.append(el("p", { className: "hint" }, "No recalls found for this make, model and year. Recall data is by model, so it can miss specific cars."));
+    sheetBody.append(el("p", { className: "muted" }, "No recalls found for this make, model and year."));
     return;
   }
-  page.append(el("p", { className: "hint" }, `${recalls.length} recall${recalls.length === 1 ? "" : "s"} for this make, model and year.`));
+  sheetBody.append(el("p", { className: "muted" }, `${recalls.length} recall${recalls.length === 1 ? "" : "s"} for this make, model and year.`));
   const ul = el("ul", { className: "recalls" });
   for (const r of recalls.slice(0, 25)) {
     const li = el("li");
     li.append(el("strong", {}, r.Component || "Recall"));
     li.append(el("p", {}, r.Summary || ""));
-    if (r.Consequence) li.append(el("p", { className: "hint" }, `Risk: ${r.Consequence}`));
-    if (r.NHTSACampaignNumber) li.append(el("p", { className: "hint" }, `Campaign ${r.NHTSACampaignNumber}`));
+    if (r.Consequence) li.append(el("p", { className: "muted" }, `Risk: ${r.Consequence}`));
+    if (r.NHTSACampaignNumber) li.append(el("p", { className: "muted" }, `Campaign ${r.NHTSACampaignNumber}`));
     ul.append(li);
   }
-  page.append(ul);
+  sheetBody.append(ul);
   if (recalls.length > 25) {
-    page.append(el("p", { className: "hint" }, `Showing 25 of ${recalls.length}. Check nhtsa.gov/recalls for the rest.`));
+    sheetBody.append(el("p", { className: "muted" }, `Showing 25 of ${recalls.length}. Check nhtsa.gov/recalls for the rest.`));
   }
 }
-
-$("prev").addEventListener("click", () => { pageIndex = Math.max(0, pageIndex - 1); renderPage(); });
-$("next").addEventListener("click", () => { pageIndex = Math.min(PAGES.length - 1, pageIndex + 1); renderPage(); });
-$("close").addEventListener("click", () => { current = null; card.hidden = true; });
 
 // ---------- Lookup ----------
 
@@ -239,7 +309,7 @@ async function lookup(rawVin) {
     setStatus("A VIN is 17 letters and numbers, with no I, O or Q.", true);
     return false;
   }
-  setStatus("Looking up VIN…");
+  setStatus("Looking up car…");
   try {
     const info = await decodeVin(vin);
     if (!info.Make && !info.ModelYear && !info.Model) {
@@ -248,8 +318,6 @@ async function lookup(rawVin) {
       return false;
     }
     setStatus("");
-    hideIdentify();
-    remember(vin, info);
     openVehicle(buildVehicle(vin, info));
     return true;
   } catch (err) {
@@ -259,169 +327,13 @@ async function lookup(rawVin) {
   }
 }
 
+$("type-vin").addEventListener("click", () => vinDialog.showModal());
+$("vin-close").addEventListener("click", () => vinDialog.close());
 $("vin-form").addEventListener("submit", (e) => {
   e.preventDefault();
+  vinDialog.close();
   lookup(vinInput.value);
 });
-
-// ---------- Identify by look (fallback when the plate can't be read) ----------
-
-const identifyBox = $("identify");
-const identifyBtn = $("identify-btn");
-const shortlistEl = $("shortlist");
-let identifyPhoto = null;  // photo the user picked when the plate scan failed
-
-function showIdentify(photo) {
-  identifyPhoto = photo ?? null;
-  identifyBox.hidden = false;
-  shortlistEl.hidden = true;
-  shortlistEl.replaceChildren();
-}
-
-function hideIdentify() {
-  identifyPhoto = null;
-  identifyBox.hidden = true;
-  shortlistEl.hidden = true;
-  shortlistEl.replaceChildren();
-}
-
-const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
-
-// Build every model and year NHTSA lists for a make, from YEARS_FROM to YEARS_TO.
-async function fetchMakeYears(make) {
-  const years = Array.from({ length: YEARS_TO - YEARS_FROM + 1 }, (_, i) => YEARS_FROM + i);
-  const rows = await Promise.all(years.map(async (y) => {
-    const res = await fetch(MODELS_YEAR_URL(make, y));
-    if (!res.ok) throw new Error(`model lookup returned ${res.status}`);
-    return { y, results: (await res.json()).Results || [] };
-  }));
-  const models = {};
-  for (const { y, results } of rows) {
-    for (const r of results) {
-      if (!r.Model_Name) continue;
-      const key = norm(r.Model_Name);
-      (models[key] ??= { name: r.Model_Name, years: [] }).years.push(y);
-    }
-  }
-  return models;
-}
-
-function loadYearStore() {
-  try {
-    return JSON.parse(localStorage.getItem(YEARS_KEY) || "{}");
-  } catch {
-    return {};
-  }
-}
-
-// Years NHTSA lists for this make and model, newest first. Cached per make for a week,
-// so new model years show up without a code change. A stale cache is used if NHTSA is down.
-async function vehicleYears(make, model) {
-  const makeKey = norm(make);
-  const store = loadYearStore();
-  let entry = store[makeKey];
-  if (!entry || Date.now() - entry.at > YEARS_TTL_MS) {
-    try {
-      entry = { at: Date.now(), models: await fetchMakeYears(make) };
-      store[makeKey] = entry;
-      try { localStorage.setItem(YEARS_KEY, JSON.stringify(store)); } catch { /* storage full */ }
-    } catch (err) {
-      if (!entry) throw err;
-    }
-  }
-  const target = norm(model);
-  const key = Object.keys(entry.models).find((k) => k === target)
-    ?? Object.keys(entry.models).filter((k) => k.includes(target) || (k.length >= 3 && target.includes(k)))
-      .sort((a, b) => Math.abs(a.length - target.length) - Math.abs(b.length - target.length))[0];
-  if (!key) return null;
-  const hit = entry.models[key];
-  return { name: hit.name, years: [...hit.years].sort((a, b) => b - a) };
-}
-
-// After the model is picked, the user chooses the year from NHTSA's list for it.
-async function openIdentified(candidate) {
-  setStatus("Loading model years…");
-  let found;
-  try {
-    found = await vehicleYears(candidate.make, candidate.model);
-  } catch (err) {
-    setStatus(`Couldn't load model years: ${err.message}. Type the VIN instead.`, true);
-    return;
-  }
-  setStatus("");
-  if (!found) {
-    setStatus(`NHTSA has no ${candidate.make} ${candidate.model} listed. Type the VIN instead.`, true);
-    return;
-  }
-  showYearPicker(candidate.make, found);
-}
-
-function showYearPicker(make, found) {
-  shortlistEl.replaceChildren();
-  shortlistEl.append(el("p", { className: "hint" }, `${make} ${found.name}: which year? Check the badge or the VIN plate.`));
-  const grid = el("div", { className: "years" });
-  for (const y of found.years) {
-    const btn = el("button", { type: "button", className: "btn ghost" }, String(y));
-    btn.addEventListener("click", () => {
-      hideIdentify();
-      openVehicle({
-        vin: null,
-        info: { Make: make, Model: found.name, ModelYear: String(y) },
-        warnings: ["Identified from its look, not from the VIN, so the model or year may be wrong. Check the VIN plate before you trust the recalls."],
-        recalls: null,
-        recallError: null,
-      });
-    });
-    grid.append(btn);
-  }
-  shortlistEl.append(grid);
-  shortlistEl.hidden = false;
-}
-
-function renderShortlist(top) {
-  shortlistEl.replaceChildren();
-  shortlistEl.append(el("p", { className: "hint" }, "Not sure. Tap the closest match."));
-  const ul = el("ul", { className: "list" });
-  for (const c of top) {
-    const btn = el("button", { type: "button", className: "item" });
-    btn.append(el("span", { className: "item-title" }, `${c.make} ${c.model}`));
-    btn.append(el("span", { className: "item-vin" }, `${Math.round(c.p * 100)}% match`));
-    btn.addEventListener("click", () => openIdentified(c));
-    const li = el("li");
-    li.append(btn);
-    ul.append(li);
-  }
-  shortlistEl.append(ul);
-  shortlistEl.hidden = false;
-}
-
-async function identify() {
-  identifyBtn.disabled = true;
-  try {
-    const source = identifyPhoto ? await createImageBitmap(identifyPhoto) : captureFrame();
-    if (!source) {
-      setStatus("Point the camera at the car, or pick a photo, then try again.", true);
-      return;
-    }
-    setStatus("Identifying the car on your device… (first run downloads about 90 MB)");
-    const { top, confident } = await classifyCar(source);
-    setStatus("");
-    if (confident) {
-      sound.success();
-      await openIdentified(top[0]);
-    } else {
-      renderShortlist(top);
-      setStatus("Couldn't be sure which car this is.");
-    }
-  } catch (err) {
-    setStatus(`Couldn't identify the car: ${err.message}. You can still type the VIN.`, true);
-    sound.error();
-  } finally {
-    identifyBtn.disabled = false;
-  }
-}
-
-identifyBtn.addEventListener("click", identify);
 
 // ---------- OCR ----------
 
@@ -460,11 +372,11 @@ function captureFrame() {
 
 async function startCamera() {
   if (!navigator.mediaDevices?.getUserMedia) {
-    camMsg.textContent = "The camera isn't available in this browser. Type the VIN or scan a photo.";
+    camMsg.textContent = "The camera isn't available in this browser. Type the VIN instead.";
     return;
   }
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
+    const stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: { ideal: "environment" } },
       audio: false,
     });
@@ -476,7 +388,7 @@ async function startCamera() {
     const denied = err.name === "NotAllowedError" || err.name === "SecurityError";
     camMsg.textContent = denied
       ? "Camera access was blocked. Allow it in your browser settings, or type the VIN."
-      : "Couldn't start the camera. Type the VIN or scan a photo.";
+      : "Couldn't start the camera. Type the VIN instead.";
   }
 }
 
@@ -511,7 +423,7 @@ function startHold(e) {
   holdSweep = sound.sweep(HOLD_TIMEOUT_MS / 1000);
   navigator.vibrate?.(20);
   scanBtn.classList.add("holding");
-  $("viewfinder").classList.add("scanning");
+  viewfinder.classList.add("scanning");
   holdScan(token)
     .then((vin) => {
       if (holdToken !== token) return; // released early: nothing to show
@@ -523,7 +435,6 @@ function startHold(e) {
       } else {
         sound.error();
         setStatus("No VIN found. Hold steady, get closer, and try better light.", true);
-        showIdentify(null);
       }
     })
     .catch((err) => {
@@ -539,7 +450,7 @@ function endHold() {
   holdSweep?.stop();
   holdSweep = null;
   scanBtn.classList.remove("holding");
-  $("viewfinder").classList.remove("scanning");
+  viewfinder.classList.remove("scanning");
 }
 
 function releaseHold(e) {
@@ -561,38 +472,9 @@ scanBtn.addEventListener("keyup", (e) => {
 });
 scanBtn.addEventListener("contextmenu", (e) => e.preventDefault());
 
-// ---------- Photo fallback ----------
-
-async function scanPhoto(file) {
-  setStatus("Reading the photo on your device… (first scan downloads the reader, about 10 MB)");
-  try {
-    const worker = await loadOcr();
-    const { data } = await worker.recognize(file);
-    const vin = extractVin(data.text);
-    if (!vin) {
-      setStatus("No VIN found in that photo. Try closer, in better light, or type it in.", true);
-      showIdentify(file);
-      sound.error();
-      return;
-    }
-    sound.success();
-    await lookup(vin);
-  } catch (err) {
-    setStatus(`Photo scan failed: ${err.message}. You can still type the VIN.`, true);
-  }
-}
-
-$("photo-btn").addEventListener("click", () => $("photo").click());
-$("photo").addEventListener("change", (e) => {
-  const file = e.target.files?.[0];
-  e.target.value = "";
-  if (file) scanPhoto(file);
-});
-
 // ---------- Sound toggle ----------
 
 function renderMute() {
-  muteBtn.textContent = sound.isMuted() ? "Sound off" : "Sound on";
   muteBtn.setAttribute("aria-pressed", String(sound.isMuted()));
 }
 muteBtn.addEventListener("click", () => {
@@ -604,4 +486,5 @@ muteBtn.addEventListener("click", () => {
 
 renderMute();
 renderCollection();
+showView("scan");
 startCamera();
