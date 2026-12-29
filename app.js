@@ -574,9 +574,61 @@ muteBtn.addEventListener("click", () => {
   renderMute();
 });
 
+// ---------- Tutorial ----------
+
+const TUTORIAL_KEY = "waink.tutorialDone";
+const TUTORIAL = [
+  { art: "scan", title: "Point at a car", text: "Frame the car's front or back plate in the box." },
+  { art: "hold", title: "Hold to scan", text: "Press and hold the Scan button while the camera reads the VIN." },
+  { art: "look", title: "Pick the car", text: "If no VIN reads, the app guesses the car from its look. Tap the right one, then its year." },
+  { art: "sheet", title: "See the details", text: "You get the estimated value and any recalls." },
+  { art: "collection", title: "Build your collection", text: "Tap Add to collection. Your total value updates on the Collection tab." },
+];
+const TUT_ART = {
+  scan: `<svg viewBox="0 0 120 80"><rect x="6" y="6" width="108" height="68" rx="10" fill="#f4f6f9"/><path d="M20 22v-6h6M100 16h-6v6M20 58v6h6M100 64h-6v-6" fill="none" stroke="#0b0d10" stroke-width="3" stroke-linecap="round"/><rect x="40" y="32" width="40" height="16" rx="3" fill="#fff" stroke="#0b0d10" stroke-width="2"/></svg>`,
+  hold: `<svg viewBox="0 0 120 80"><rect x="30" y="16" width="60" height="48" rx="24" fill="#0b0d10"/><text x="60" y="46" font-size="14" text-anchor="middle" fill="#fff" font-family="sans-serif">Hold</text></svg>`,
+  look: `<svg viewBox="0 0 120 80"><rect x="14" y="14" width="92" height="16" rx="8" fill="#0b0d10"/><rect x="14" y="38" width="92" height="16" rx="8" fill="#f4f6f9"/><rect x="14" y="60" width="92" height="14" rx="7" fill="#f4f6f9"/></svg>`,
+  sheet: `<svg viewBox="0 0 120 80"><rect x="20" y="6" width="80" height="68" rx="12" fill="#f4f6f9"/><rect x="32" y="18" width="56" height="10" rx="5" fill="#0b0d10"/><rect x="32" y="36" width="40" height="8" rx="4" fill="#c9ced8"/><rect x="32" y="52" width="56" height="12" rx="6" fill="#0b0d10"/></svg>`,
+  collection: `<svg viewBox="0 0 120 80"><rect x="8" y="10" width="48" height="26" rx="6" fill="#f4f6f9"/><rect x="64" y="10" width="48" height="26" rx="6" fill="#f4f6f9"/><rect x="8" y="44" width="104" height="26" rx="6" fill="#0b0d10"/></svg>`,
+};
+const tutorial = $("tutorial");
+let tutStep = 0;
+
+function renderTutorial() {
+  const s = TUTORIAL[tutStep];
+  $("tut-count").textContent = `${tutStep + 1} of ${TUTORIAL.length}`;
+  $("tut-art").innerHTML = TUT_ART[s.art];
+  $("tut-title").textContent = s.title;
+  $("tut-text").textContent = s.text;
+  $("tut-back").hidden = tutStep === 0;
+  $("tut-next").textContent = tutStep === TUTORIAL.length - 1 ? "I understand" : "Next";
+}
+function finishTutorial() {
+  localStorage.setItem(TUTORIAL_KEY, "1");
+  tutorial.close();
+}
+$("tut-next").addEventListener("click", () => {
+  if (tutStep === TUTORIAL.length - 1) return finishTutorial();
+  tutStep += 1;
+  renderTutorial();
+});
+$("tut-back").addEventListener("click", () => {
+  tutStep = Math.max(0, tutStep - 1);
+  renderTutorial();
+});
+$("tut-skip").addEventListener("click", finishTutorial);
+
+function maybeShowTutorial() {
+  if (localStorage.getItem(TUTORIAL_KEY)) return;
+  tutStep = 0;
+  renderTutorial();
+  tutorial.showModal();
+}
+
 // ---------- Start ----------
 
 renderMute();
 renderCollection();
 showView("scan");
 startCamera();
+maybeShowTutorial();

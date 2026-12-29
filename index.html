@@ -111,6 +111,20 @@
     </div>
   </dialog>
 
+  <dialog id="tutorial" class="tutorial" aria-labelledby="tut-title">
+    <div class="tut-inner">
+      <p id="tut-count" class="muted small"></p>
+      <div id="tut-art" class="tut-art" aria-hidden="true"></div>
+      <h2 id="tut-title"></h2>
+      <p id="tut-text" class="tut-text"></p>
+      <div class="tut-nav">
+        <button id="tut-back" class="btn ghost" type="button">Back</button>
+        <button id="tut-next" class="btn primary" type="button">Next</button>
+      </div>
+      <button id="tut-skip" class="text-btn" type="button">Skip</button>
+    </div>
+  </dialog>
+
   <script type="module" src="app.js"></script>
   <script>
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
