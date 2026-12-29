@@ -388,7 +388,7 @@ async function startCamera() {
     const denied = err.name === "NotAllowedError" || err.name === "SecurityError";
     camMsg.textContent = denied
       ? "Camera access was blocked. Allow it in your browser settings, or type the VIN."
-      : "Couldn't start the camera. Type the VIN instead.";
+      : `Couldn't start the camera (${err.name || "unknown error"}). Type the VIN instead.`;
   }
 }
 

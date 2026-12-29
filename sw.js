@@ -1,6 +1,6 @@
 // Caches the app shell so the scanner opens offline after the first visit.
 // The 83 MB classifier model and live NHTSA/CDN requests are never cached here.
-const CACHE = "wainkit-shell-v2";
+const CACHE = "wainkit-shell-v3";
 const SHELL = [
   "./",
   "index.html",
@@ -37,13 +37,13 @@ self.addEventListener("fetch", (event) => {
   const base = new URL("./", self.location).pathname;
   const shellPaths = new Set(SHELL.map((p) => new URL(p, self.location).pathname));
   if (!shellPaths.has(url.pathname) && !(url.pathname === base)) return;
+  // Network first so every visit gets the latest files; the cache is only the offline fallback.
   event.respondWith(
-    caches.match(req).then((cached) => {
-      const fresh = fetch(req).then((res) => {
+    fetch(req)
+      .then((res) => {
         if (res.ok) caches.open(CACHE).then((c) => c.put(req, res.clone()));
         return res;
-      });
-      return cached || fresh;
-    })
+      })
+      .catch(() => caches.match(req))
   );
 });
