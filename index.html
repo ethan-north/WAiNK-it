@@ -19,7 +19,7 @@
       <section id="view-scan" class="view active" aria-label="Scan">
         <div class="viewfinder">
           <video id="cam" playsinline muted autoplay></video>
-          <div class="reticle" aria-hidden="true"></div>
+          <div class="reticle" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
           <p id="cam-msg" class="cam-msg">Starting camera…</p>
           <button id="mute" class="icon-btn" type="button" aria-label="Sound">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -47,7 +47,7 @@
 
     <nav class="tabs" aria-label="Main">
       <button class="tab" type="button" data-view="scan" aria-current="page">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/></svg>
         Scan
       </button>
       <button class="tab" type="button" data-view="collection">
@@ -64,12 +64,12 @@
           <p id="sheet-year" class="muted"></p>
           <h2 id="sheet-name"></h2>
         </div>
-        <button id="sheet-close" class="close-btn" type="button" aria-label="Close">×</button>
+        <button id="sheet-close" class="close-btn" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
       </div>
       <div class="price">
         <p class="muted">Estimated value</p>
         <p id="sheet-price" class="price-value"></p>
-        <p class="muted small">A rough estimate, not a quote.</p>
+        <p class="muted small">A rough estimate, not a quote</p>
       </div>
       <div class="seg" role="tablist">
         <button type="button" role="tab" data-tab="details" aria-selected="true">Details</button>
@@ -84,7 +84,7 @@
     <form id="vin-form" class="sheet-inner">
       <div class="sheet-head">
         <h2 id="vin-title">Type a VIN</h2>
-        <button id="vin-close" class="close-btn" type="button" aria-label="Close">×</button>
+        <button id="vin-close" class="close-btn" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
       </div>
       <label class="field">
         <span class="muted">17-character VIN</span>

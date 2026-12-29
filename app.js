@@ -370,16 +370,33 @@ function captureFrame() {
 
 // ---------- Camera and hold-to-scan ----------
 
+// Some phone browsers refuse the back-camera constraint with NotSupportedError,
+// so fall back to any camera before giving up.
+const CAMERA_TRIES = [
+  { video: { facingMode: { ideal: "environment" } }, audio: false },
+  { video: true, audio: false },
+];
+
+async function openCameraStream() {
+  let lastErr = null;
+  for (const constraints of CAMERA_TRIES) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (err) {
+      lastErr = err;
+      if (err.name === "NotAllowedError" || err.name === "SecurityError") break;
+    }
+  }
+  throw lastErr;
+}
+
 async function startCamera() {
-  if (!navigator.mediaDevices?.getUserMedia) {
-    camMsg.textContent = "The camera isn't available in this browser. Type the VIN instead.";
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+    camMsg.textContent = "The camera needs the secure https site. Open WAiNK it from its https link, or type the VIN.";
     return;
   }
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: "environment" } },
-      audio: false,
-    });
+    const stream = await openCameraStream();
     cam.srcObject = stream;
     await cam.play();
     camMsg.hidden = true;
