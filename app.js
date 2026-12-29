@@ -9,6 +9,7 @@ const RECALLS_URL = (make, model, year) =>
 const MODELS_YEAR_URL = (make, year) =>
   `https://vpic.nhtsa.dot.gov/api/vehicles/GetModelsForMakeYear/make/${encodeURIComponent(make)}/modelyear/${year}?format=json`;
 const YEARS_FROM = 1991;          // oldest year the classifier's labels cover
+const YEARS_TO = 2026;            // newest model year to offer
 const YEARS_KEY = "waink.years";
 const YEARS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const TESSERACT_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
@@ -286,10 +287,9 @@ function hideIdentify() {
 
 const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-// Build every model and year NHTSA lists for a make, from YEARS_FROM to next year.
+// Build every model and year NHTSA lists for a make, from YEARS_FROM to YEARS_TO.
 async function fetchMakeYears(make) {
-  const last = new Date().getFullYear() + 1;
-  const years = Array.from({ length: last - YEARS_FROM + 1 }, (_, i) => YEARS_FROM + i);
+  const years = Array.from({ length: YEARS_TO - YEARS_FROM + 1 }, (_, i) => YEARS_FROM + i);
   const rows = await Promise.all(years.map(async (y) => {
     const res = await fetch(MODELS_YEAR_URL(make, y));
     if (!res.ok) throw new Error(`model lookup returned ${res.status}`);
