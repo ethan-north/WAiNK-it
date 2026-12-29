@@ -1,6 +1,5 @@
 import { normalizeVin, isValidVinFormat, checkDigitMatches, extractVin, extractVinCandidates } from "./vin.js";
 import { sound } from "./sound.js";
-import { classifyCar } from "./classify.js";
 
 const DECODE_URL = (vin) =>
   `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesExtended/${vin}?format=json`;
@@ -336,80 +335,152 @@ $("vin-form").addEventListener("submit", (e) => {
   lookup(vinInput.value);
 });
 
-// ---------- Identify by look ----------
+// ---------- Pick the car by hand (no VIN) ----------
 
-// Below this top probability the frame isn't treated as a car. Tune on real photos.
-const MIN_LOOK_CONFIDENCE = 0.15;
+const MAKES_URLS = [
+  "https://vpic.nhtsa.dot.gov/api/vehicles/GetMakesForVehicleType/car?format=json",
+  "https://vpic.nhtsa.dot.gov/api/vehicles/GetMakesForVehicleType/truck?format=json",
+];
+const MODELS_URL = (makeId, year) =>
+  `https://vpic.nhtsa.dot.gov/api/vehicles/GetModelsForMakeIdYear/makeId/${makeId}/modelyear/${year}/vehicletype/car?format=json`;
+const YEAR_MIN = 1991;
+const YEAR_MAX = 2026;
+// Real brands only. NHTSA also lists custom builders and fleet firms.
+const REAL_MAKES = new Set([
+  "ACURA", "ALFA ROMEO", "ASTON MARTIN", "AUDI", "BENTLEY", "BMW", "BUGATTI", "BUICK",
+  "BYD", "CADILLAC", "CHECKER", "CHEVROLET", "CHRYSLER", "DAEWOO", "DAIHATSU", "DATSUN",
+  "DELOREAN", "DODGE", "EAGLE", "FERRARI", "FIAT", "FISKER", "FORD", "GENESIS", "GEO",
+  "GMC", "HOLDEN", "HONDA", "HUMMER", "HYUNDAI", "INFINITI", "ISUZU", "JAGUAR", "JEEP",
+  "KARMA", "KIA", "KOENIGSEGG", "LAMBORGHINI", "LANCIA", "LAND ROVER", "LEXUS", "LINCOLN",
+  "LOTUS", "LUCID", "MASERATI", "MAYBACH", "MAZDA", "MCLAREN", "MERCEDES-BENZ", "MERCURY",
+  "MERKUR", "MINI", "MITSUBISHI", "MORGAN", "NISSAN", "OLDSMOBILE", "OPEL", "PAGANI",
+  "PEUGEOT", "PLYMOUTH", "POLESTAR", "PONTIAC", "PORSCHE", "RAM", "RENAULT", "RIVIAN",
+  "ROLLS-ROYCE", "SAAB", "SATURN", "SCION", "SMART", "SUBARU", "SUZUKI", "TESLA", "TOYOTA",
+  "TRIUMPH", "VOLKSWAGEN", "VOLVO", "YUGO", "ZEEKR",
+]);
+
 const idDialog = $("id-dialog");
 const idList = $("id-list");
 const idTitle = $("id-title");
-const idYearWrap = $("id-year-wrap");
 const idYear = $("id-year");
 const idGo = $("id-go");
-let idPick = null;
+const idBack = $("id-back");
+let idMakes = null;
+let idState = { make: null, year: null };
 
-for (let y = 2026; y >= 1991; y--) idYear.append(el("option", { value: String(y) }, String(y)));
+for (let y = YEAR_MAX; y >= YEAR_MIN; y--) idYear.append(el("option", { value: String(y) }, String(y)));
 
-// Called when the hold ends without a readable VIN: name the car from the camera frame.
-async function identifyByLook() {
-  if (!cam.videoWidth) {
-    setStatus("No VIN found. Hold steady, get closer, and try better light.", true);
-    sound.error();
-    return;
+async function loadMakes() {
+  if (idMakes) return idMakes;
+  const pages = await Promise.all(MAKES_URLS.map((u) => fetch(u).then((r) => {
+    if (!r.ok) throw new Error(`NHTSA answered ${r.status}`);
+    return r.json();
+  })));
+  const byName = new Map();
+  for (const { Results } of pages) {
+    for (const r of Results) {
+      const name = (r.MakeName || "").trim();
+      if (REAL_MAKES.has(name.toUpperCase()) && !byName.has(name)) byName.set(name, r.MakeId);
+    }
   }
-  setStatus("No VIN found. Identifying the car by its look…");
+  idMakes = [...byName].map(([name, id]) => ({ name, id }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return idMakes;
+}
+
+function idRow(label, onPick) {
+  const btn = el("button", { type: "button", className: "item" });
+  btn.append(el("span", { className: "item-text" }, label));
+  btn.addEventListener("click", onPick);
+  const li = el("li");
+  li.append(btn);
+  return li;
+}
+
+// Steps: "make" -> "year" -> "model". Back moves one step up.
+function setIdStep(title, { rows = [], step, yearOn = false }) {
+  idTitle.textContent = title;
+  idList.replaceChildren(...rows);
+  idBack.hidden = step === "make";
+  idYear.parentElement.hidden = !yearOn;
+  idGo.hidden = !yearOn;
+  idGo.disabled = !yearOn || !idYear.value;
+  idStep = step;
+}
+let idStep = "make";
+
+async function openIdentify() {
+  idState = { make: null, year: null };
+  idYear.value = "";
+  if (!idDialog.open) idDialog.showModal();
+  showMakes();
+}
+
+async function showMakes() {
+  idState = { make: null, year: null };
+  setIdStep("Which make?", { step: "make", rows: [el("li", {}, "Loading…")] });
   try {
-    const { top } = await classifyCar(frameCanvas);
-    if (top[0].p < MIN_LOOK_CONFIDENCE) {
-      setStatus("Couldn't tell what car this is. Get closer, or hold to scan the VIN.", true);
-      sound.error();
+    const makes = await loadMakes();
+    setIdStep("Which make?", {
+      step: "make",
+      rows: makes.map((m) => idRow(titleCase(m.name), () => showYears(m))),
+    });
+  } catch (err) {
+    setIdStep("Which make?", {
+      step: "make",
+      rows: [el("li", { className: "muted" }, `Couldn't load makes: ${err.message}`)],
+    });
+  }
+}
+
+function showYears(make) {
+  idState = { make, year: null };
+  idYear.value = "";
+  setIdStep(`${titleCase(make.name)}: which year?`, { step: "year", yearOn: true });
+}
+
+async function showModels(make, year) {
+  idState = { make, year };
+  setIdStep(`${titleCase(make.name)} ${year}: which model?`, {
+    step: "model",
+    rows: [el("li", {}, "Loading…")],
+  });
+  try {
+    const res = await fetch(MODELS_URL(make.id, year));
+    if (!res.ok) throw new Error(`NHTSA answered ${res.status}`);
+    const { Results } = await res.json();
+    const names = [...new Set(Results.map((r) => r.Model_Name))].sort();
+    if (!names.length) {
+      setIdStep(`No ${titleCase(make.name)} cars for ${year}`, { step: "model" });
       return;
     }
-    setStatus("");
-    showCandidates(top);
+    setIdStep(`${titleCase(make.name)} ${year}: which model?`, {
+      step: "model",
+      rows: names.map((n) => idRow(n, () => finishIdentify(make, n, year))),
+    });
   } catch (err) {
-    setStatus(`Couldn't identify the car: ${err.message}. You can still type the VIN.`, true);
-    sound.error();
+    setIdStep(`Couldn't load models: ${err.message}`, { step: "model" });
   }
 }
 
-function showCandidates(top) {
-  idPick = null;
-  idTitle.textContent = "Which car is this?";
-  idList.replaceChildren();
-  idYearWrap.hidden = true;
-  idYear.value = "";
-  idGo.disabled = true;
-  for (const c of top) {
-    const btn = el("button", { type: "button", className: "item" });
-    const text = el("span", { className: "item-text" });
-    text.append(el("span", { className: "item-title" }, `${titleCase(c.make)} ${c.model}`));
-    btn.append(text);
-    btn.addEventListener("click", () => pickCandidate(c));
-    const li = el("li");
-    li.append(btn);
-    idList.append(li);
-  }
-  if (!idDialog.open) idDialog.showModal();
-}
-
-function pickCandidate(c) {
-  idPick = c;
-  idTitle.textContent = `${titleCase(c.make)} ${c.model}: which year?`;
-  idYear.value = "";
-  idYearWrap.hidden = false;
-  idGo.disabled = true;
-}
-
-idYear.addEventListener("change", () => { idGo.disabled = !idYear.value; });
-$("id-close").addEventListener("click", () => idDialog.close());
-idGo.addEventListener("click", () => {
-  if (!idPick || !idYear.value) return;
-  const info = { Make: idPick.make.toUpperCase(), Model: idPick.model, ModelYear: idYear.value };
+function finishIdentify(make, model, year) {
+  const info = { Make: make.name, Model: model, ModelYear: String(year) };
   const key = `look:${info.Make}|${info.Model}|${info.ModelYear}`;
   idDialog.close();
   openVehicle(buildVehicle(key, info));
+}
+
+idYear.addEventListener("change", () => {
+  idGo.disabled = !idYear.value;
 });
+idGo.addEventListener("click", () => {
+  if (idState.make && idYear.value) showModels(idState.make, idYear.value);
+});
+idBack.addEventListener("click", () => {
+  if (idStep === "model") showYears(idState.make);
+  else showMakes();
+});
+$("id-close").addEventListener("click", () => idDialog.close());
 
 // ---------- OCR ----------
 
@@ -526,7 +597,7 @@ function startHold(e) {
         navigator.vibrate?.([40, 60, 40]);
         lookup(vin);
       } else {
-        identifyByLook();
+        openIdentify();
       }
     })
     .catch((err) => {

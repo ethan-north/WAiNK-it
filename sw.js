@@ -1,5 +1,5 @@
 // Caches the app shell so the scanner opens offline after the first visit.
-// The 83 MB classifier model and live NHTSA/CDN requests are never cached here.
+// Live NHTSA and CDN requests are never cached here.
 const CACHE = "wainkit-shell-v3";
 const SHELL = [
   "./",
@@ -8,7 +8,6 @@ const SHELL = [
   "app.js",
   "vin.js",
   "sound.js",
-  "classify.js",
   "manifest.webmanifest",
   "assets/icon.png",
   "assets/icon-192.png",
