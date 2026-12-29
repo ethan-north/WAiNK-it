@@ -2,4 +2,4 @@
 
 # WAiNK it
 
-Created in DeepAI Code.
+Created by ethan North
