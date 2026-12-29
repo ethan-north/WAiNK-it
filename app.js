@@ -1,4 +1,4 @@
-import { normalizeVin, isValidVinFormat, checkDigitMatches, extractVin } from "./vin.js";
+import { normalizeVin, isValidVinFormat, checkDigitMatches, extractVin, extractVinCandidates } from "./vin.js";
 import { sound } from "./sound.js";
 import { classifyCar } from "./classify.js";
 
@@ -492,8 +492,11 @@ async function holdScan(token) {
     if (!frame) { await sleep(150); continue; }
     const { data } = await worker.recognize(frame);
     const vin = extractVin(data.text);
-    if (vin && (checkDigitMatches(vin) || vin === lastCandidate)) return vin;
-    lastCandidate = vin;
+    if (vin) return vin;
+    // A well-formed word that fails the check digit is accepted only when it repeats in two frames.
+    const weak = extractVinCandidates(data.text)[0] || null;
+    if (weak && weak === lastCandidate) return weak;
+    lastCandidate = weak;
   }
   return null;
 }

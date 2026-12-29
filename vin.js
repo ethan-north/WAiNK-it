@@ -30,14 +30,22 @@ export function checkDigitMatches(vin) {
   return vin[8] === expected;
 }
 
-// Pull a VIN out of noisy OCR text. Common OCR slips are fixed first:
-// I -> 1 and O/Q -> 0, since those letters never appear in a VIN.
+// Pull a VIN out of noisy OCR text. Only whole words count, so a 17-character
+// window cut from random noise is never taken as a VIN. Common OCR slips are
+// fixed first: I -> 1 and O/Q -> 0, since those letters never appear in a VIN.
+// Returns a VIN only when its check digit matches; use extractVinCandidates
+// to see well-formed words that fail the check digit (non-US cars often do).
 export function extractVin(text) {
-  const cleaned = normalizeVin(text).replace(/I/g, "1").replace(/[OQ]/g, "0");
-  const candidates = [];
-  for (let i = 0; i + 17 <= cleaned.length; i++) {
-    const candidate = cleaned.slice(i, i + 17);
-    if (isValidVinFormat(candidate)) candidates.push(candidate);
+  return extractVinCandidates(text).find(checkDigitMatches) || null;
+}
+
+export function extractVinCandidates(text) {
+  const tokens = String(text || "").toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+  const out = [];
+  for (let t of tokens) {
+    if (t.startsWith("VIN") && t.length === 20) t = t.slice(3);
+    t = t.replace(/I/g, "1").replace(/[OQ]/g, "0");
+    if (isValidVinFormat(t)) out.push(t);
   }
-  return candidates.find(checkDigitMatches) || candidates[0] || null;
+  return out;
 }
