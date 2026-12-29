@@ -1,10 +1,13 @@
 import { normalizeVin, isValidVinFormat, checkDigitMatches, extractVin } from "./vin.js";
 import { sound } from "./sound.js";
+import { classifyCar } from "./classify.js";
 
 const DECODE_URL = (vin) =>
   `https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesExtended/${vin}?format=json`;
 const RECALLS_URL = (make, model, year) =>
   `https://api.nhtsa.gov/recalls/recallsByVehicle?make=${encodeURIComponent(make)}&model=${encodeURIComponent(model)}&modelYear=${encodeURIComponent(year)}`;
+const MODELS_URL = (make) =>
+  `https://vpic.nhtsa.dot.gov/api/vehicles/GetModelsForMake/${encodeURIComponent(make)}?format=json`;
 const TESSERACT_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
 const COLLECTION_KEY = "waink.collection";
 const MAX_COLLECTION = 200;
@@ -241,6 +244,7 @@ async function lookup(rawVin) {
       return false;
     }
     setStatus("");
+    hideIdentify();
     remember(vin, info);
     openVehicle(buildVehicle(vin, info));
     return true;
@@ -255,6 +259,102 @@ $("vin-form").addEventListener("submit", (e) => {
   e.preventDefault();
   lookup(vinInput.value);
 });
+
+// ---------- Identify by look (fallback when the plate can't be read) ----------
+
+const identifyBox = $("identify");
+const identifyBtn = $("identify-btn");
+const shortlistEl = $("shortlist");
+let identifyPhoto = null;  // photo the user picked when the plate scan failed
+
+function showIdentify(photo) {
+  identifyPhoto = photo ?? null;
+  identifyBox.hidden = false;
+  shortlistEl.hidden = true;
+  shortlistEl.replaceChildren();
+}
+
+function hideIdentify() {
+  identifyPhoto = null;
+  identifyBox.hidden = true;
+  shortlistEl.hidden = true;
+  shortlistEl.replaceChildren();
+}
+
+const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+// Map the classifier's model name onto NHTSA's spelling so recall lookups match.
+async function matchModel(make, model) {
+  const res = await fetch(MODELS_URL(make));
+  if (!res.ok) throw new Error(`model lookup returned ${res.status}`);
+  const data = await res.json();
+  const names = (data.Results || []).map((r) => r.Model_Name).filter(Boolean);
+  const target = norm(model);
+  const exact = names.find((n) => norm(n) === target);
+  if (exact) return exact;
+  const longer = names.filter((n) => norm(n).includes(target))
+    .sort((a, b) => norm(a).length - norm(b).length);
+  return longer[0] ?? model;
+}
+
+async function openIdentified(candidate) {
+  hideIdentify();
+  setStatus("Matching the model…");
+  const model = await matchModel(candidate.make, candidate.model).catch(() => candidate.model);
+  setStatus("");
+  openVehicle({
+    vin: null,
+    info: { Make: candidate.make, Model: model, ModelYear: String(candidate.year ?? ""), BodyClass: candidate.body },
+    warnings: ["Identified from its look, not from the VIN, so the model may be wrong. Check the VIN plate before you trust the recalls."],
+    recalls: null,
+    recallError: null,
+  });
+}
+
+function renderShortlist(top) {
+  shortlistEl.replaceChildren();
+  shortlistEl.append(el("p", { className: "hint" }, "Not sure. Tap the closest match, then check the VIN plate."));
+  const ul = el("ul", { className: "list" });
+  for (const c of top) {
+    const btn = el("button", { type: "button", className: "item" });
+    btn.append(el("span", { className: "item-title" }, [c.year, c.make, c.model].filter(Boolean).join(" ")));
+    btn.append(el("span", { className: "item-vin" }, `${Math.round(c.p * 100)}% match`));
+    btn.addEventListener("click", () => openIdentified(c));
+    const li = el("li");
+    li.append(btn);
+    ul.append(li);
+  }
+  shortlistEl.append(ul);
+  shortlistEl.hidden = false;
+}
+
+async function identify() {
+  identifyBtn.disabled = true;
+  try {
+    const source = identifyPhoto ? await createImageBitmap(identifyPhoto) : captureFrame();
+    if (!source) {
+      setStatus("Point the camera at the car, or pick a photo, then try again.", true);
+      return;
+    }
+    setStatus("Identifying the car on your device… (first run downloads about 90 MB)");
+    const { top, confident } = await classifyCar(source);
+    setStatus("");
+    if (confident) {
+      sound.success();
+      await openIdentified(top[0]);
+    } else {
+      renderShortlist(top);
+      setStatus("Couldn't be sure which car this is.");
+    }
+  } catch (err) {
+    setStatus(`Couldn't identify the car: ${err.message}. You can still type the VIN.`, true);
+    sound.error();
+  } finally {
+    identifyBtn.disabled = false;
+  }
+}
+
+identifyBtn.addEventListener("click", identify);
 
 // ---------- OCR ----------
 
@@ -353,6 +453,7 @@ function startHold(e) {
       } else {
         sound.error();
         setStatus("No VIN found. Hold steady, get closer, and try better light.", true);
+        showIdentify(null);
       }
     })
     .catch((err) => {
@@ -400,6 +501,7 @@ async function scanPhoto(file) {
     const vin = extractVin(data.text);
     if (!vin) {
       setStatus("No VIN found in that photo. Try closer, in better light, or type it in.", true);
+      showIdentify(file);
       sound.error();
       return;
     }

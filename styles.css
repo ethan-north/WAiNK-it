@@ -203,6 +203,8 @@ input {
 
 /* Collection */
 .collection { display: grid; gap: 10px; }
+.identify, .shortlist { display: grid; gap: 10px; }
+.identify[hidden], .shortlist[hidden] { display: none; }
 .coll-head { display: flex; align-items: center; justify-content: space-between; }
 .coll-head h2 { display: flex; align-items: center; gap: 8px; }
 .count {
